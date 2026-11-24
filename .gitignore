@@ -1,0 +1,15 @@
+# secrets and local state - never commit
+.env
+data/
+*.db
+rh_oauth.json
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/

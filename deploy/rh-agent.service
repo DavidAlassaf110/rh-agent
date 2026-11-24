@@ -1,0 +1,22 @@
+# systemd unit for an always-on Linux box (VPS, Raspberry Pi).
+# 1. Edit User and WorkingDirectory, then:
+#    sudo cp deploy/rh-agent.service /etc/systemd/system/
+#    sudo systemctl daemon-reload && sudo systemctl enable --now rh-agent
+# 2. Logs: journalctl -u rh-agent -f
+# The loop skips cycles while the market is closed, so it can run 24/7.
+
+[Unit]
+Description=rh-agent trading loop
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/rh-agent
+Environment=RH_AGENT_HOME=/home/YOUR_USER/rh-agent
+ExecStart=/home/YOUR_USER/rh-agent/.venv/bin/rh-agent loop
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

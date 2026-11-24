@@ -1,0 +1,42 @@
+# Hard limits enforced by src/rh_agent/risk.py.
+# The LLM never sees this file and cannot change these values.
+# Tighten first, loosen later, and only with evidence from the journal.
+
+mode: shadow                 # shadow | live  (live also needs RH_AGENT_ALLOW_LIVE=yes in .env)
+paper_equity: 1000.00        # starting balance for shadow mode
+
+# Position sizing
+risk_per_trade_pct: 0.01     # max loss if a stop is hit, as a fraction of equity
+max_position_pct: 0.20       # max notional of one position, as a fraction of equity
+max_positions: 5
+fractional_shares: false     # true only if Phase 1 shows limit orders accept fractional quantity
+
+# Daily and account limits
+max_orders_per_day: 6
+max_daily_loss_usd: 30.00    # realized + unrealized; blocks new entries (exits still allowed)
+max_drawdown_pct: 0.15       # from high-water mark; trips the kill switch
+
+# Order sanity
+min_price: 5.00
+max_spread_pct: 0.005        # bid/ask spread as a fraction of mid
+max_limit_deviation_pct: 0.01  # limit price must be within 1% of mid
+stale_order_minutes: 10      # cancel unfilled entry orders after this long
+
+# Trade structure
+require_stop: true
+max_stop_distance_pct: 0.08
+min_reward_risk: 1.5
+earnings_blackout_days: 3    # no new entries this many calendar days before a report
+
+# Universe filters
+allowed_symbols: []          # empty = anything in strategy.yaml universe
+blocked_symbols: []
+
+# When new entries are allowed (exits can happen any time the market is open)
+trading_window:
+  start: "09:45"
+  end: "15:45"
+  tz: America/New_York
+
+# Auto kill switch after this many consecutive failed cycles
+max_consecutive_errors: 3
