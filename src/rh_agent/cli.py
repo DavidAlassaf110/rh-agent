@@ -206,15 +206,24 @@ def cmd_demo(args) -> None:
     print("Prices are random, not real. Reviewer: offline rules standing in for Claude (no API key needed).\n")
     on_event = None if args.quiet else (lambda day, ev: print(f"{day}  {ev.removeprefix('[shadow] ')}"))
     r = asyncio.run(run_demo(args.days, args.seed, args.equity, workdir, limits, strategy, on_event))
-    print(f"\nRan {r.trading_days} trading days ({r.start} to {r.end}).")
+    print(("" if args.quiet else "\n") + f"Ran {r.trading_days} trading days ({r.start} to {r.end}).")
     if r.halted:
         print(f"Stopped early: {r.halted}")
     print("Reviewer decisions (one per symbol per day): "
-          + (", ".join(f"{v} {k}" for k, v in sorted(r.decisions.items())) or "none") + "\n")
-    print_report(Journal(r.db_path), ["shadow", "counterfactual"])
+          + (", ".join(f"{v} {k}" for k, v in sorted(r.decisions.items())) or "none"))
     if r.open_positions:
-        print(f"Still open at the end (not in the stats above): {', '.join(r.open_positions)}")
-    print(f"\nJournal saved to {r.db_path}. See it again with: rh-agent report --db {r.db_path}")
+        print(f"Still open at the end (not counted below): {', '.join(r.open_positions)}")
+    print()
+    print_report(Journal(r.db_path), ["shadow", "counterfactual"])
+    shown = _display_path(r.db_path)
+    print(f"\nJournal saved to {shown}. See it again with: rh-agent report --db {shown}")
+
+
+def _display_path(p: Path) -> str:
+    try:
+        return str(p.resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(p)
 
 
 def cmd_backtest(args) -> None:
@@ -304,6 +313,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"error: {e}")
     except KeyboardInterrupt:
         print("stopped")
+    except BrokenPipeError:  # output piped into `head` etc. and the reader closed early: not an error
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     except BaseException as e:  # MCP/anyio errors arrive wrapped in exception groups
         if isinstance(e, SystemExit):
             raise

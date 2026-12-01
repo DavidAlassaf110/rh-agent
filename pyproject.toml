@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rh-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Risk-gated LLM trading agent for Robinhood Agentic Trading. Shadow mode by default."
 readme = "README.md"
 requires-python = ">=3.11"
