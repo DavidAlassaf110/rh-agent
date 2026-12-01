@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config
+from .backtest import format_result, load_csv, run_backtest
 from .brokers import LiveBroker, ShadowBroker
 from .filings import recent_filings
 from .journal import Journal
@@ -142,6 +143,25 @@ def cmd_report(_args) -> None:
               "'shadow', the LLM isn't adding value and you should drop it or change its prompt.")
 
 
+def cmd_backtest(args) -> None:
+    strategy = config.load_strategy()
+    limits = config.load_limits()
+    results = []
+    for f in args.files:
+        for symbol, bars in load_csv(f).items():
+            results.append(run_backtest(bars, symbol, strategy, limits, args.equity, args.slippage_bps))
+    print(f"strategy {strategy.name}: buy when RSI({strategy.signal.rsi_period}) < "
+          f"{strategy.signal.entry_rsi_below:g} above the {strategy.signal.trend_sma}-day average; "
+          f"stop {strategy.exit.stop_pct:.0%}, target {strategy.exit.target_pct:.0%}, "
+          f"max hold {strategy.exit.max_hold_days} days; risk {limits.risk_per_trade_pct:.0%}/trade\n")
+    for r in results:
+        print(format_result(r, show_trades=args.trades))
+        print()
+    total = sum(r.stats.trades for r in results)
+    if total < 30:
+        print(f"Note: {total} trade(s) is too few to judge a strategy (GAMEPLAN.md asks for 30+).")
+
+
 def cmd_kill(args) -> None:
     KillSwitch(config.data_dir()).trip(args.reason or f"manual kill at {datetime.now():%Y-%m-%d %H:%M}")
     print("Kill switch ON. The agent will not trade until `rh-agent resume`.")
@@ -180,13 +200,19 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--force", action="store_true", help="run even if the market is closed")
     sub.add_parser("loop", help="run cycles forever on the strategy schedule")
     sub.add_parser("report", help="performance stats and go-live gate")
+    b = sub.add_parser("backtest", help="offline backtest of the signal on daily prices from CSV files")
+    b.add_argument("files", nargs="+", help="CSV with date and close columns (Yahoo Finance exports work)")
+    b.add_argument("--equity", type=float, default=1000.0, help="starting equity (default 1000)")
+    b.add_argument("--slippage-bps", type=float, default=5.0,
+                   help="cost per fill in basis points, against you (default 5)")
+    b.add_argument("--trades", action="store_true", help="list every trade")
     k = sub.add_parser("kill", help="halt all trading")
     k.add_argument("reason", nargs="?")
     sub.add_parser("resume", help="clear the kill switch")
     sub.add_parser("status", help="mode, kill switch, positions, open orders")
     args = ap.parse_args(argv)
 
-    sync_cmds = {"report": cmd_report, "kill": cmd_kill, "resume": cmd_resume, "status": cmd_status}
+    sync_cmds = {"report": cmd_report, "backtest": cmd_backtest, "kill": cmd_kill, "resume": cmd_resume, "status": cmd_status}
     async_cmds = {"auth": cmd_auth, "tools": cmd_tools, "accounts": cmd_accounts, "probe": cmd_probe,
                   "run-once": cmd_run_once, "loop": cmd_loop}
     if args.cmd in sync_cmds:
