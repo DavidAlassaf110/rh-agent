@@ -20,6 +20,31 @@ from .orchestrator import Deps, run_cycle
 from .report import format_stats, gate, stats
 from .robinhood import RobinhoodMCP
 from .safety import Alerts, KillSwitch
+from .simulate import DEMO_SYMBOLS, run_demo
+
+
+class UserError(Exception):
+    """A problem the user can fix (missing file, bad option). Printed without a traceback."""
+
+
+def _positive_int(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return n
+
+
+def _positive_float(text: str) -> float:
+    try:
+        x = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not x > 0 or x == float("inf"):
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return x
 
 
 def _paths():
@@ -125,11 +150,17 @@ async def cmd_loop(args) -> None:
     await _run(args, once=False)
 
 
-def cmd_report(_args) -> None:
-    _, _, db = _paths()
+def cmd_report(args) -> None:
+    db = Path(args.db) if args.db else _paths()[2]
+    if not db.exists():
+        raise UserError(f"no journal at {db}. Run `rh-agent demo` or `rh-agent run-once` first.")
     j = Journal(db)
     limits = config.load_limits()
-    modes = ["live"] if limits.mode == "live" else ["shadow", "counterfactual"]
+    modes = ["live"] if (limits.mode == "live" and not args.db) else ["shadow", "counterfactual"]
+    print_report(j, modes)
+
+
+def print_report(j: Journal, modes: list[str]) -> None:
     for mode in modes:
         s = stats(j, mode)
         print(format_stats(mode, s))
@@ -139,8 +170,28 @@ def cmd_report(_args) -> None:
                 print(f"  [{'x' if ok else ' '}] {name}: {detail}")
         print()
     if "counterfactual" in modes:
-        print("counterfactual = trades the LLM rejected, paper-traded anyway. If these do as well as\n"
-              "'shadow', the LLM isn't adding value and you should drop it or change its prompt.")
+        print("counterfactual = trades the reviewer rejected, paper-traded anyway. If these do as well\n"
+              "as 'shadow', the reviewer isn't adding value: change its prompt or turn it off.")
+
+
+def cmd_demo(args) -> None:
+    limits = config.load_limits()
+    strategy = config.load_strategy()
+    workdir = config.data_dir() / "demo"
+    print(f"Simulated market: {len(DEMO_SYMBOLS)} made-up tickers, seed {args.seed}, {args.days} trading days, "
+          f"${args.equity:,.0f} paper account.")
+    print("Prices are random, not real. Reviewer: offline rules standing in for Claude (no API key needed).\n")
+    on_event = None if args.quiet else (lambda day, ev: print(f"{day}  {ev.removeprefix('[shadow] ')}"))
+    r = asyncio.run(run_demo(args.days, args.seed, args.equity, workdir, limits, strategy, on_event))
+    print(f"\nRan {r.trading_days} trading days ({r.start} to {r.end}).")
+    if r.halted:
+        print(f"Stopped early: {r.halted}")
+    print("Reviewer decisions (one per symbol per day): "
+          + (", ".join(f"{v} {k}" for k, v in sorted(r.decisions.items())) or "none") + "\n")
+    print_report(Journal(r.db_path), ["shadow", "counterfactual"])
+    if r.open_positions:
+        print(f"Still open at the end (not in the stats above): {', '.join(r.open_positions)}")
+    print(f"\nJournal saved to {r.db_path}. See it again with: rh-agent report --db {r.db_path}")
 
 
 def cmd_backtest(args) -> None:
@@ -199,7 +250,13 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("run-once", help="run a single cycle")
     r.add_argument("--force", action="store_true", help="run even if the market is closed")
     sub.add_parser("loop", help="run cycles forever on the strategy schedule")
-    sub.add_parser("report", help="performance stats and go-live gate")
+    rp = sub.add_parser("report", help="performance stats and go-live gate")
+    rp.add_argument("--db", help="journal file to read (default: data/journal.db)")
+    dm = sub.add_parser("demo", help="offline simulation of the whole agent on a made-up market")
+    dm.add_argument("--days", type=_positive_int, default=120, help="trading days to simulate (default 120)")
+    dm.add_argument("--seed", type=int, default=42, help="random seed; same seed, same result (default 42)")
+    dm.add_argument("--equity", type=_positive_float, default=10_000.0, help="paper account size (default 10000)")
+    dm.add_argument("--quiet", action="store_true", help="only print the summary")
     b = sub.add_parser("backtest", help="offline backtest of the signal on daily prices from CSV files")
     b.add_argument("files", nargs="+", help="CSV with date and close columns (Yahoo Finance exports work)")
     b.add_argument("--equity", type=float, default=1000.0, help="starting equity (default 1000)")
@@ -212,7 +269,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("status", help="mode, kill switch, positions, open orders")
     args = ap.parse_args(argv)
 
-    sync_cmds = {"report": cmd_report, "backtest": cmd_backtest, "kill": cmd_kill, "resume": cmd_resume, "status": cmd_status}
+    sync_cmds = {"report": cmd_report, "backtest": cmd_backtest, "demo": cmd_demo, "kill": cmd_kill, "resume": cmd_resume, "status": cmd_status}
     async_cmds = {"auth": cmd_auth, "tools": cmd_tools, "accounts": cmd_accounts, "probe": cmd_probe,
                   "run-once": cmd_run_once, "loop": cmd_loop}
     if args.cmd in sync_cmds:

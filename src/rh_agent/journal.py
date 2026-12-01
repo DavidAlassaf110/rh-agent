@@ -52,9 +52,12 @@ def utcnow() -> datetime:
 
 
 class Journal:
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, fast: bool = False):
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
+        if fast:  # simulations: skip fsync on every write (a crash loses the run, which is fine there)
+            self.db.execute("PRAGMA synchronous=OFF")
+            self.db.execute("PRAGMA journal_mode=MEMORY")
         self.db.executescript(SCHEMA)
         self.db.commit()
 
@@ -89,6 +92,20 @@ class Journal:
             "INSERT INTO decisions VALUES (?, ?, ?, ?, ?)", (cycle_id, d.symbol, d.action, d.size_factor, d.rationale)
         )
         self.db.commit()
+
+    def decision_on(self, symbol: str, day: str) -> Decision | None:
+        """The latest reviewer decision for `symbol` on UTC date `day`, if any. Fail-closed
+        rejections (API errors) are ignored so a transient outage doesn't block the whole day."""
+        row = self.db.execute(
+            """SELECT d.* FROM decisions d JOIN cycles c ON c.id = d.cycle_id
+               WHERE d.symbol=? AND substr(c.ts,1,10)=? AND d.rationale NOT LIKE '[fail-closed]%'
+               ORDER BY c.id DESC LIMIT 1""",
+            (symbol, day),
+        ).fetchone()
+        if row is None:
+            return None
+        return Decision(symbol=row["symbol"], action=row["action"], size_factor=row["size_factor"],
+                        rationale=row["rationale"])
 
     def log_verdict(self, cycle_id: int, mode: str, p: Proposal, v: Verdict, now: datetime) -> None:
         self.db.execute(

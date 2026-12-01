@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -184,9 +184,16 @@ async def _entries(d: Deps, state: AccountState, cf_state: AccountState | None, 
 
     today = now.date()
     earnings = {c.symbol: (await d.market.get_earnings(c.symbol, today)).next_report for c in cands}
+
+    # Reuse today's decision for a symbol instead of asking the reviewer again every cycle.
+    # Without this, a rejected candidate is re-sent to the LLM every 15 minutes all day.
+    day_key = now.astimezone(timezone.utc).date().isoformat()
+    cached = {c.symbol: dec for c in cands if (dec := d.journal.decision_on(c.symbol, day_key))}
+    fresh = [c for c in cands if c.symbol not in cached]
+
     filings: dict[str, list[dict]] = {}
-    if d.strategy.llm.enabled and d.filings_fn:
-        filings = await d.filings_fn([c.symbol for c in cands], d.strategy.llm.filings_lookback_days, d.data_dir)
+    if fresh and d.strategy.llm.enabled and d.filings_fn:
+        filings = await d.filings_fn([c.symbol for c in fresh], d.strategy.llm.filings_lookback_days, d.data_dir)
     context = {
         "as_of": now.isoformat(),
         "next_earnings": {k: (v.isoformat() if v else None) for k, v in earnings.items()},
@@ -194,14 +201,14 @@ async def _entries(d: Deps, state: AccountState, cf_state: AccountState | None, 
         "open_positions": [p.model_dump(mode="json") for p in state.positions.values()],
         "account": {"equity": state.equity, "day_pnl": state.realized_pnl_today + state.unrealized_pnl},
     }
-    decisions = await d.reviewer.review(cands, context)
+    decisions = await d.reviewer.review(fresh, context) if fresh else []
+    for x in decisions:
+        d.journal.log_decision(cycle_id, x)
     rep.decisions = decisions
-    by_sym = {x.symbol: x for x in decisions}
+    by_sym = {**cached, **{x.symbol: x for x in decisions}}
 
     for c in cands:
         dec = by_sym.get(c.symbol)
-        for x in [dec] if dec else []:
-            d.journal.log_decision(cycle_id, x)
         q = quotes[c.symbol]
         approved_by_llm = dec is not None and dec.action == "approve"
         if approved_by_llm:

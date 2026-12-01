@@ -16,6 +16,9 @@ from pydantic import ValidationError
 from .config import LLMCfg
 from .models import Candidate, Decision
 
+# Prefix for rejections caused by errors rather than judgment. These aren't cached for the day.
+FAIL_CLOSED = "[fail-closed]"
+
 SYSTEM_PROMPT = """You are the risk-aware reviewer for a small, rules-based equity strategy.
 Code has already found candidates that match a technical setup. Your job is to catch the
 cases where the setup is likely a trap: the dip is explained by bad news, a material filing,
@@ -81,7 +84,7 @@ def parse_decisions(raw: object, candidates: list[Candidate]) -> list[Decision]:
         if sym in wanted and sym not in got:
             got[sym] = d.model_copy(update={"symbol": sym})
     return [
-        got.get(sym, Decision(symbol=sym, action="reject", size_factor=0.0, rationale="no valid decision returned"))
+        got.get(sym, Decision(symbol=sym, action="reject", size_factor=0.0, rationale=f"{FAIL_CLOSED} no valid decision returned"))
         for sym in (c.symbol.upper() for c in candidates)
     ]
 
@@ -111,6 +114,6 @@ class ClaudeReviewer:
             )
             raw = next((b.input for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
         except Exception as e:  # network, auth, rate limit, anything
-            return [Decision(symbol=c.symbol, action="reject", size_factor=0.0, rationale=f"LLM error: {e}")
+            return [Decision(symbol=c.symbol, action="reject", size_factor=0.0, rationale=f"{FAIL_CLOSED} LLM error: {e}")
                     for c in candidates]
         return parse_decisions(raw, candidates)
