@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config
-from .backtest import format_result, load_csv, run_backtest
+from .config import ConfigError
+from .backtest import DataError, format_result, load_csv, run_backtest
 from .brokers import LiveBroker, ShadowBroker
 from .filings import recent_filings
 from .journal import Journal
@@ -37,6 +39,16 @@ def _positive_int(text: str) -> int:
     return n
 
 
+def _non_negative_float(text: str) -> float:
+    try:
+        x = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not 0 <= x < float("inf"):
+        raise argparse.ArgumentTypeError("can't be negative")
+    return x
+
+
 def _positive_float(text: str) -> float:
     try:
         x = float(text)
@@ -52,6 +64,14 @@ def _paths():
     return d, d / "rh_oauth.json", d / "journal.db"
 
 
+def _require_token() -> Path:
+    token = _paths()[1]
+    if not token.exists():
+        raise UserError("not connected to Robinhood yet: run `rh-agent auth` first. "
+                        "(`rh-agent demo` and `rh-agent backtest` work without an account.)")
+    return token
+
+
 async def cmd_auth(_args) -> None:
     _, token, _ = _paths()
     async with RobinhoodMCP(token, interactive=True) as rh:
@@ -60,7 +80,7 @@ async def cmd_auth(_args) -> None:
 
 
 async def cmd_tools(args) -> None:
-    _, token, _ = _paths()
+    token = _require_token()
     async with RobinhoodMCP(token) as rh:
         tools = await rh.list_tools()
     if args.dump:
@@ -71,7 +91,7 @@ async def cmd_tools(args) -> None:
 
 
 async def cmd_accounts(_args) -> None:
-    _, token, _ = _paths()
+    token = _require_token()
     async with RobinhoodMCP(token) as rh:
         print(json.dumps(await rh.call("get_accounts", {}), indent=2, default=str))
     print("\nPut your agentic account number in .env as RH_AGENTIC_ACCOUNT=...")
@@ -79,7 +99,7 @@ async def cmd_accounts(_args) -> None:
 
 async def cmd_probe(args) -> None:
     """Print raw responses for every read tool the adapter depends on."""
-    _, token, _ = _paths()
+    token = _require_token()
     sym = args.symbol.upper()
     calls = {
         "get_equity_quotes": TOOL_ARGS["get_equity_quotes"]([sym]),
@@ -108,14 +128,17 @@ async def cmd_probe(args) -> None:
 async def _run(args, once: bool) -> None:
     limits = config.load_limits()
     strategy = config.load_strategy()
-    data, token, db = _paths()
+    data, _, db = _paths()
     journal = Journal(db)
     kill = KillSwitch(data)
     alerts = Alerts()
-    reviewer = ClaudeReviewer(strategy.llm) if strategy.llm.enabled else ApproveAllReviewer()
-
     if limits.mode == "live" and not config.live_allowed(limits):
-        sys.exit("risk.yaml says mode: live but RH_AGENT_ALLOW_LIVE is not 'yes'. Refusing to start.")
+        raise UserError("risk.yaml says mode: live but RH_AGENT_ALLOW_LIVE is not 'yes'. Refusing to start.")
+    if strategy.llm.enabled and not os.environ.get("ANTHROPIC_API_KEY"):
+        raise UserError("ANTHROPIC_API_KEY is not set (add it to .env), or set llm.enabled: false in "
+                        "config/strategy.yaml to run without the reviewer.")
+    token = _require_token()
+    reviewer = ClaudeReviewer(strategy.llm) if strategy.llm.enabled else ApproveAllReviewer()
 
     async with RobinhoodMCP(token) as rh:
         market = RobinhoodMarket(rh)
@@ -259,8 +282,8 @@ def main(argv: list[str] | None = None) -> None:
     dm.add_argument("--quiet", action="store_true", help="only print the summary")
     b = sub.add_parser("backtest", help="offline backtest of the signal on daily prices from CSV files")
     b.add_argument("files", nargs="+", help="CSV with date and close columns (Yahoo Finance exports work)")
-    b.add_argument("--equity", type=float, default=1000.0, help="starting equity (default 1000)")
-    b.add_argument("--slippage-bps", type=float, default=5.0,
+    b.add_argument("--equity", type=_positive_float, default=1000.0, help="starting equity (default 1000)")
+    b.add_argument("--slippage-bps", type=_non_negative_float, default=5.0,
                    help="cost per fill in basis points, against you (default 5)")
     b.add_argument("--trades", action="store_true", help="list every trade")
     k = sub.add_parser("kill", help="halt all trading")
@@ -272,17 +295,20 @@ def main(argv: list[str] | None = None) -> None:
     sync_cmds = {"report": cmd_report, "backtest": cmd_backtest, "demo": cmd_demo, "kill": cmd_kill, "resume": cmd_resume, "status": cmd_status}
     async_cmds = {"auth": cmd_auth, "tools": cmd_tools, "accounts": cmd_accounts, "probe": cmd_probe,
                   "run-once": cmd_run_once, "loop": cmd_loop}
-    if args.cmd in sync_cmds:
-        sync_cmds[args.cmd](args)
-        return
     try:
-        asyncio.run(async_cmds[args.cmd](args))
+        if args.cmd in sync_cmds:
+            sync_cmds[args.cmd](args)
+        else:
+            asyncio.run(async_cmds[args.cmd](args))
+    except (UserError, ConfigError, DataError) as e:
+        sys.exit(f"error: {e}")
     except KeyboardInterrupt:
         print("stopped")
     except BaseException as e:  # MCP/anyio errors arrive wrapped in exception groups
         if isinstance(e, SystemExit):
             raise
-        sys.exit(f"rh-agent {args.cmd} failed: {_root_cause(e)}")
+        root = _root_cause(e)
+        sys.exit(f"rh-agent {args.cmd} failed: {root}")
 
 
 def _root_cause(e: BaseException) -> str:
