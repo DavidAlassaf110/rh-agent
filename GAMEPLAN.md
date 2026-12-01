@@ -8,7 +8,7 @@ If a gate isn't met, you stay in the current phase or stop. You don't skip ahead
 
 | Phase | What happens | Money at risk | Typical length |
 |---|---|---|---|
-| 0. Setup | Accounts, keys, private repo | None | 1–2 days |
+| 0. Setup | Accounts, keys, repo, offline demo | None | 1–2 days |
 | 1. Verify the plumbing | Make `market.py` match Robinhood's real tool schemas | None | 2–4 days |
 | 2. Shadow mode | Agent runs on live prices, paper trades only | None (API costs only) | 4–12 weeks |
 | 3. Small live | Real orders, tiny account, same limits | Only what you deposit | 8+ weeks |
@@ -21,10 +21,13 @@ If a gate isn't met, you stay in the current phase or stop. You don't skip ahead
 - [ ] Confirm you have Robinhood Agentic Trading access (it is rolling out; Robinhood emails you).
 - [ ] Open the dedicated agentic account in the Robinhood app. **Don't fund it yet.**
 - [ ] Get a Claude API key at console.anthropic.com and set a monthly spend limit.
-- [ ] Push this repo to a **private** GitHub repo (see README).
+- [ ] Push this repo to GitHub (see README). Public is fine: `.env`, `data/` and the Robinhood
+      token are gitignored, so double-check `git status` never shows them.
 - [ ] On the machine that will run the agent: `python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"`
 - [ ] `cp .env.example .env` and fill in `ANTHROPIC_API_KEY` and `SEC_USER_AGENT`.
 - [ ] `pytest -q` passes.
+- [ ] Try the offline commands to see the pipeline work end to end: `rh-agent demo` and
+      `rh-agent backtest` on a real stock's daily history downloaded as CSV.
 
 **Exit:** tests pass, `rh-agent status` runs.
 
