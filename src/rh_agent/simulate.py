@@ -193,38 +193,43 @@ async def run_demo(days: int, seed: int, equity: float, workdir: Path, limits: R
                                        "allowed_symbols": [], "blocked_symbols": []})
     strategy = strategy.model_copy(update={"universe": DEMO_SYMBOLS})
     journal = Journal(db_path, fast=True)
-    market = SimulatedMarket(DEMO_SYMBOLS, seed)
-    deps = Deps(market=market, broker=ShadowBroker(journal, limits, "shadow"), reviewer=HeuristicReviewer(),
-                journal=journal, limits=limits, strategy=strategy, kill=kill, alerts=_QuietAlerts(),
-                data_dir=workdir, counterfactual=ShadowBroker(journal, limits, "counterfactual"))
+    # Close the journal even on error: Windows can't delete an open file, so the next demo's
+    # unlink above would fail.
+    try:
+        market = SimulatedMarket(DEMO_SYMBOLS, seed)
+        deps = Deps(market=market, broker=ShadowBroker(journal, limits, "shadow"),
+                    reviewer=HeuristicReviewer(), journal=journal, limits=limits, strategy=strategy,
+                    kill=kill, alerts=_QuietAlerts(), data_dir=workdir, counterfactual=ShadowBroker(journal, limits, "counterfactual"))
 
-    calendar = trading_days_from(DEMO_START, days)
-    halted = None
-    for day in calendar:
-        market.start_day()
-        for k in range(CYCLES_PER_DAY):
-            market.step()
-            now = datetime.combine(day, time(9, 45), tzinfo=ET) + timedelta(minutes=15 * k)
-            rep = await run_cycle(deps, now.astimezone(timezone.utc))
-            if on_event:
-                for ev in rep.events:
-                    if ev.startswith("[shadow]") and ("BOUGHT" in ev or "SOLD" in ev):
-                        on_event(day, ev)
-            if rep.status == "halted":
-                halted = "; ".join(rep.notes)
+        calendar = trading_days_from(DEMO_START, days)
+        halted = None
+        for day in calendar:
+            market.start_day()
+            for k in range(CYCLES_PER_DAY):
+                market.step()
+                now = datetime.combine(day, time(9, 45), tzinfo=ET) + timedelta(minutes=15 * k)
+                rep = await run_cycle(deps, now.astimezone(timezone.utc))
+                if on_event:
+                    for ev in rep.events:
+                        if ev.startswith("[shadow]") and ("BOUGHT" in ev or "SOLD" in ev):
+                            on_event(day, ev)
+                if rep.status == "halted":
+                    halted = "; ".join(rep.notes)
+                    break
+            market.end_day()
+            if halted:
                 break
-        market.end_day()
-        if halted:
-            break
 
-    decisions = {row[0]: row[1] for row in journal.db.execute(
-        """SELECT label, COUNT(*) FROM (
-             SELECT DISTINCT substr(c.ts,1,10) AS day, d.symbol,
-               CASE WHEN d.action='reject' THEN 'rejected'
-                    WHEN d.size_factor < 1 THEN 'approved at reduced size' ELSE 'approved' END AS label
-             FROM decisions d JOIN cycles c ON c.id = d.cycle_id)
-           GROUP BY label""")}
-    return DemoResult(seed=seed, trading_days=len(calendar), start=calendar[0], end=calendar[-1],
-                      shadow=stats(journal, "shadow"), counterfactual=stats(journal, "counterfactual"),
-                      decisions=decisions, halted=halted, db_path=db_path,
-                      open_positions=sorted(journal.positions("shadow")))
+        decisions = {row[0]: row[1] for row in journal.db.execute(
+            """SELECT label, COUNT(*) FROM (
+                 SELECT DISTINCT substr(c.ts,1,10) AS day, d.symbol,
+                   CASE WHEN d.action='reject' THEN 'rejected'
+                        WHEN d.size_factor < 1 THEN 'approved at reduced size' ELSE 'approved' END AS label
+                 FROM decisions d JOIN cycles c ON c.id = d.cycle_id)
+               GROUP BY label""")}
+        return DemoResult(seed=seed, trading_days=len(calendar), start=calendar[0], end=calendar[-1],
+                          shadow=stats(journal, "shadow"), counterfactual=stats(journal, "counterfactual"),
+                          decisions=decisions, halted=halted, db_path=db_path,
+                          open_positions=sorted(journal.positions("shadow")))
+    finally:
+        journal.db.close()

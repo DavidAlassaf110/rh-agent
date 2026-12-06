@@ -1,10 +1,13 @@
 """The offline demo: simulated market, stand-in reviewer, and per-day decision caching."""
 
 import asyncio
+import sqlite3
 from datetime import date, timedelta
 
+import pytest
 from conftest import NOW, FakeReviewer, quote, uptrend_then_dip
 
+import rh_agent.simulate as simulate
 from rh_agent.config import RiskLimits, Strategy
 from rh_agent.llm import FAIL_CLOSED
 from rh_agent.models import Candidate, Decision
@@ -23,6 +26,23 @@ def test_demo_is_reproducible_and_trades(tmp_path):
     assert a.shadow == b.shadow and a.counterfactual == b.counterfactual
     assert a.shadow.trades > 0
     assert a.trading_days == 60 and a.start == date(2026, 1, 5)
+
+
+def test_demo_closes_its_journal(tmp_path, monkeypatch):
+    # Windows refuses to delete an open file, so a journal left open made the next demo's
+    # "start fresh" unlink fail. Checked through the connection so it fails on Linux too.
+    opened = []
+
+    class TrackingJournal(simulate.Journal):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            opened.append(self)
+
+    monkeypatch.setattr(simulate, "Journal", TrackingJournal)
+    demo(tmp_path, days=5)
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError):  # raised only by a closed connection
+        opened[0].db.execute("SELECT 1")
 
 
 def test_different_seeds_give_different_markets():
