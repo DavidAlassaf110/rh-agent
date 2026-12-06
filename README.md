@@ -1,6 +1,6 @@
 # rh-agent
 
-![tests](https://github.com/YOUR_USERNAME/rh-agent/actions/workflows/ci.yml/badge.svg)
+![tests](https://github.com/DavidAlassaf110/rh-agent/actions/workflows/ci.yml/badge.svg)
 
 A command-line trading agent for [Robinhood Agentic Trading](https://robinhood.com/us/en/newsroom/robinhood-is-now-open-to-agents/)
 where an AI reviews trade ideas but **can never place an order itself**. Every order has to pass
@@ -35,7 +35,7 @@ Parts 1 and 2 need no account, no API key and no internet connection. Part 3 is 
 You need **Python 3.11 or newer** and git.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/rh-agent.git
+git clone https://github.com/DavidAlassaf110/rh-agent.git
 cd rh-agent
 
 python3 -m venv .venv
@@ -47,7 +47,7 @@ pip install -e ".[dev]"          # installs the `rh-agent` command and pytest
 Check that it worked:
 
 ```bash
-pytest -q                        # should end with "62 passed"
+pytest -q                        # should end with "63 passed"
 rh-agent --help
 ```
 
@@ -247,7 +247,7 @@ Both YAML files are validated on load: unknown settings, impossible values (like
 ## Running the tests
 
 ```bash
-pytest -q          # 62 tests, about 3 seconds
+pytest -q          # 63 tests, about 3 seconds
 pytest -v          # see each test name
 ```
 
@@ -280,7 +280,7 @@ src/rh_agent/
   safety.py          kill switch and webhook alerts
   config.py          config loading and validation
   models.py          shared data types
-tests/               62 pytest tests
+tests/               63 pytest tests
 deploy/              systemd unit for running `loop` on an always-on machine
 GAMEPLAN.md          step-by-step plan for going from shadow to live
 AGENTS.md            orientation for AI assistants and new contributors
